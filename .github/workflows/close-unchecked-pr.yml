@@ -1,0 +1,49 @@
+name: Close PR without solution checkbox
+
+# Каталог принимает описания заданий, а не решения. PR закрывается, если в его
+# описании не отмечен пункт «Я добавляю описание тестового задания, а не своё
+# решение». Код PR не забирается и не запускается, шаг видит только номер PR,
+# его описание и ассоциацию автора, поэтому pull_request_target здесь безопасен.
+on:
+  pull_request_target:
+    types:
+      - opened
+      - reopened
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  close:
+    if: >-
+      github.repository == 'Hexlet/ru-test-assignments'
+      && !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Close if the checkbox is not ticked
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s\n' "$PR_BODY" | grep -qE '^[[:space:]]*[-*] \[[xXхХ]\] Я добавляю \*\*описание тестового задания\*\*'; then
+            echo "Пункт про описание задания отмечен, оставляем PR открытым."
+            exit 0
+          fi
+          body=$(cat <<'EOF'
+          Этот PR закрыт автоматически: в описании не отмечен пункт «Я добавляю **описание тестового задания**, а не своё решение». Каталог принимает описания заданий, решения в него не попадают.
+
+          Если в PR описание задания, отметьте этот пункт в чеклисте и переоткройте PR.
+
+          ---
+
+          This PR was closed automatically because the checklist item "I am adding a test assignment description, not my own solution" is not ticked. The catalog accepts assignment descriptions only. If that is what the PR adds, tick the item and reopen the PR.
+          EOF
+          )
+          gh pr close "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --comment "$body"
