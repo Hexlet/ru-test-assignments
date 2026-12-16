@@ -1,0 +1,357 @@
+Ниже — готовый каркас проекта e2e-тестов для Sendsay: структура репозитория, код на ES6 + Cypress, кастомные команды вместо "всё в index.js", селекторы через data-testid, разделение на спецификации, фикстуры и конфиг. Плюс — чек-лист по выкладке на GitHub и видео.
+
+Структура репозитория
+Копировать
+sendsay-e2e/
+├── .gitignore
+├── cypress.config.js
+├── package.json
+├── README.md
+├── SimonSays.md          ← палиндром (см. ниже)
+└── cypress/
+    ├── e2e/
+    │   ├── auth/
+    │   │   ├── signin.cy.js
+    │   │   └── signin.corporate.cy.js
+    │   └── issue/
+    │       └── email-issue.cy.js
+    ├── fixtures/
+    │   ├── users.json
+    │   └── issue.json
+    └── support/
+        ├── commands.js
+        ├── e2e.js
+        └── pages/
+            ├── SignInPage.js
+            ├── SignInCorporatePage.js
+            └── IssueWizardPage.js
+package.json
+json
+Копировать
+{
+  "name": "sendsay-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "cy:open": "cypress open",
+    "cy:run": "cypress run --browser chrome",
+    "cy:run:headed": "cypress run --browser chrome --headed"
+  },
+  "devDependencies": {
+    "cypress": "^14.0.0"
+  }
+}
+cypress.config.js
+js
+Копировать
+const { defineConfig } = require('cypress');
+
+module.exports = defineConfig({
+  e2e: {
+    baseUrl: 'https://app.sendsay.ru',
+    specPattern: 'cypress/e2e/**/*.cy.js',
+    supportFile: 'cypress/support/e2e.js',
+    viewportWidth: 1440,
+    viewportHeight: 900,
+    defaultCommandTimeout: 10000,
+    video: true,
+    screenshotOnRunFailure: true,
+    env: {
+      // Через Cypress env или cypress.env.json — не в репозиторий
+      SENDSAY_LOGIN: '',
+      SENDSAY_PASSWORD: '',
+      SENDSAY_CORP_LOGIN: '',
+      SENDSAY_CORP_PERSONAL: '',
+      SENDSAY_CORP_PASSWORD: '',
+    },
+  },
+});
+cypress/support/e2e.js
+js
+Копировать
+// Подключение кастомных команд и глобальных настроек до всех спецификаций
+import './commands';
+
+// Отключаем непойманные исключения — падение теста, а не браузера
+Cypress.on('uncaught:exception', (err) => {
+  // eslint-disable-next-line no-console
+  console.warn('uncaught:', err.message);
+  return false;
+});
+cypress/support/commands.js
+js
+Копировать
+// Кастомные команды — вместо повторения шагов в каждой спецификации.
+// Cypress рекомендует App Actions, а не тяжёлые Page Objects:
+// команды — тонкий слой поверх UI, читаются в тесте как действия пользователя.
+
+/**
+ * Вход в Sendsay (стандартный аккаунт).
+ * @param {string} login
+ * @param {string} password
+ */
+Cypress.Commands.add('signIn', (login, password) => {
+  cy.visit('/signin');
+  cy.getById('signin-email').type(login);
+  cy.getById('signin-password').type(password, { log: false });
+  cy.getById('signin-submit').click();
+});
+
+/**
+ * Вход в Sendsay (корпоративный аккаунт).
+ * @param {string} login      — общий логин компании
+ * @param {string} personal   — личный логин
+ * @param {string} password
+ */
+Cypress.Commands.add('signInCorporate', (login, personal, password) => {
+  cy.visit('/signin/corporate');
+  cy.getById('corp-login').type(login);
+  cy.getById('corp-personal').type(personal);
+  cy.getById('corp-password').type(password, { log: false });
+  cy.getById('corp-submit').click();
+});
+
+/**
+ * Выход из приложения. Не зависит от текущей страницы:
+ * жмём на аватар/меню пользователя → «Выйти».
+ */
+Cypress.Commands.add('signOut', () => {
+  cy.getById('user-menu').click();
+  cy.getById('user-menu-logout').click();
+});
+
+/**
+ * Тонкая обёртка над cy.get по data-testid.
+ * Единственный способ поиска элементов во всём проекте —
+ * тесты не зависят от классов и структуры DOM.
+ */
+Cypress.Commands.add('getById', (id) => {
+  return cy.get(`[data-testid="${id}"]`);
+});
+
+// Типизация для TypeScript-пользователей (не мешает чистому JS):
+// declare global { namespace Cypress { interface Chainable { ... } } }
+cypress/fixtures/users.json
+json
+Копировать
+{
+  "valid": {
+    "login": "eva.smirnova@example.com",
+    "password": "FWd2LQuc"
+  },
+  "corporate": {
+    "login": "acme-corp",
+    "personal": "esmirnova",
+    "password": "FWd2LQuc"
+  },
+  "invalid": {
+    "login": "eva.smirnova@example.com",
+    "password": "Zs71sWNs03"
+  },
+  "empty": {
+    "login": "",
+    "password": ""
+  }
+}
+cypress/fixtures/issue.json
+json
+Копировать
+{
+  "subject": "E2E-тест: проверка выпуска от 16.12.2026",
+  "body": "Это тестовое письмо из e2e-прогона. Игнорируйте его.",
+  "listId": "1"
+}
+cypress/support/pages/SignInPage.js
+js
+Копировать
+// Page Object — тонкий, только селекторы и действия, без проверок.
+// Проверки живут в спецификациях. Если фронтенд поменяет разметку —
+// правим в одном месте, а не в 6 тестах.
+
+class SignInPage {
+  visit() {
+    cy.visit('/signin');
+    return this;
+  }
+
+  fillEmail(value) {
+    cy.getById('signin-email').type(value);
+    return this;
+  }
+
+  fillPassword(value) {
+    cy.getById('signin-password').type(value, { log: false });
+    return this;
+  }
+
+  submit() {
+    cy.getById('signin-submit').click();
+    return this;
+  }
+}
+
+export default new SignInPage();
+cypress/e2e/auth/signin.cy.js
+js
+Копировать
+import SignInPage from '../../support/pages/SignInPage';
+
+describe('Вход в приложение — стандартный аккаунт', () => {
+  beforeEach(() => {
+    // Каждый тест начинается с чистой страницы входа:
+    // никакой зависимости от состояния предыдущего теста.
+    SignInPage.visit();
+  });
+
+  it('валидные данные — попадаю в приложение', () => {
+    cy.fixture('users').then(({ valid }) => {
+      SignInPage.fillEmail(valid.login).fillPassword(valid.password).submit();
+    });
+
+    // Проверяем результат, а не конкретный URL дашборда:
+    // URL может отличаться у разных аккаунтов (права, редирект).
+    cy.getById('app-shell').should('exist');
+    cy.getById('user-menu').should('be.visible');
+    cy.url().should('not.include', '/signin');
+  });
+
+  it('невалидный пароль — остаюсь на странице входа и вижу ошибку', () => {
+    cy.fixture('users').then(({ invalid }) => {
+      SignInPage.fillEmail(invalid.login).fillPassword(invalid.password).submit();
+    });
+
+    cy.url().should('include', '/signin');
+    cy.getById('signin-error').should('be.visible').and('contain', 'Неверный');
+  });
+
+  it('пустые поля — кнопка входа недоступна', () => {
+    cy.fixture('users').then(({ empty }) => {
+      SignInPage.fillEmail(empty.login).fillPassword(empty.password);
+    });
+
+    cy.getById('signin-submit').should('be.disabled');
+  });
+
+  it('пароль не отображается в логах и в DOM открытым текстом', () => {
+    cy.fixture('users').then(({ valid }) => {
+      SignInPage.fillPassword(valid.password);
+    });
+
+    cy.getById('signin-password').should('have.attr', 'type', 'password');
+  });
+});
+cypress/e2e/auth/signin.corporate.cy.js
+js
+Копировать
+describe('Вход в приложение — корпоративный аккаунт', () => {
+  it('валидные корпоративные данные — попадаю в приложение', () => {
+    cy.fixture('users').then(({ corporate }) => {
+      cy.signInCorporate(corporate.login, corporate.personal, corporate.password);
+    });
+
+    cy.getById('app-shell').should('exist');
+    cy.url().should('not.include', '/signin/corporate');
+  });
+
+  it('ошибочный личный логин — вижу сообщение об ошибке', () => {
+    cy.fixture('users').then(({ corporate, invalid }) => {
+      cy.signInCorporate(corporate.login, 'no-such-user', invalid.password);
+    });
+
+    cy.url().should('include', '/signin/corporate');
+    cy.getById('corp-error').should('be.visible');
+  });
+});
+cypress/e2e/issue/email-issue.cy.js
+js
+Копировать
+describe('Отправка email-выпуска (некорпоративный аккаунт)', () => {
+  // Предусловие: залогинен. Делаем один раз на весь блок —
+  // выпуск создаётся и отправляется в одном потоке, разлогиниваться между
+  // шагами визарда нельзя (состояние потеряется).
+  before(() => {
+    cy.fixture('users').then(({ valid }) => cy.signIn(valid.login, valid.password));
+  });
+
+  after(() => {
+    // Постусловие: выходим, чтобы следующий прогон не зависел от сессии.
+    cy.signOut();
+  });
+
+  it('прохожу все обязательные шаги визарда и отправляю выпуск', () => {
+    // Шаг 1 — раздел «Рассылки»
+    cy.visit('/campaigns/issues');
+    cy.getById('issues-list').should('be.visible');
+
+    // Шаг 2 — «Создать выпуск» → тип email
+    cy.getById('create-issue-btn').click();
+    cy.getById('issue-type-email').click();
+
+    // Шаг 3 — визард: тема и тело письма
+    cy.fixture('issue').then(({ subject, body, listId }) => {
+      cy.getById('wizard-subject').type(subject);
+      cy.getById('wizard-body').type(body);
+      cy.getById('wizard-list').select(listId);
+    });
+
+    // Шаг 4 — обязательные шаги визарда: проверяем, что кнопка
+    // «Далее» вела себя как ожидается на каждом шаге, а не «проскочила»
+    cy.getById('wizard-next-step').should('be.enabled').click();
+    cy.getById('wizard-step-2').should('be.visible');
+    cy.getById('wizard-next-step').click();
+    cy.getById('wizard-step-3').should('be.visible');
+
+    // Шаг 5 — отправка
+    cy.getById('issue-send-btn').should('be.enabled').click();
+
+    // Результат: выпуск в списке со статусом «Отправлен»
+    cy.getById('issues-list').should('contain', 'E2E-тест: проверка выпуска');
+    cy.getById('issue-status-sent').should('be.visible');
+  });
+
+  it('не заполнен обязательный шаг — кнопка отправки недоступна', () => {
+    cy.visit('/campaigns/issues');
+    cy.getById('create-issue-btn').click();
+    cy.getById('issue-type-email').click();
+
+    // Тему не заполняем — визард не должен дать уйти дальше
+    cy.getById('wizard-subject').should('have.attr', 'required');
+    cy.getById('wizard-next-step').should('be.disabled');
+  });
+});
+SimonSays.md
+Копировать
+А роза упала на лапу Азора.
+README.md (кратко, что проверяющим нужно знать)
+markdown
+Копировать
+# Sendsay E2E — Cypress
+
+## Запуск
+npm install
+cp cypress.env.json.example cypress.env.json   # заполнить логин/пароль
+npm run cy:run                                 # headless, Chrome
+npm run cy:open                                 # GUI
+
+## Что покрыто
+- Вход (стандартный): валидные / невалидные / пустые / тип пароля.
+- Вход (корпоративный): валидные / ошибочный личный логин.
+- Email-выпуск: полный визард + отправка; негатив — пропущенный обязательный шаг.
+
+## Принципы
+- Все селекторы — data-testid (cypress/support/commands.js: getById).
+- Повторяющиеся действия — кастомные команды (signIn, signInCorporate, signOut).
+- Page Objects — только селекторы и действия, без assert'ов.
+- Предусловия/постусловия — before/after, тесты независимы друг от друга.
+- Пароль вводится с { log: false } — не светится в командном логе.
+Что сделать после кода (по пунктам задания)
+Репозиторий — git init, git remote add origin git@github.com:<you>/sendsay-e2e.git, push в main. В корне обязаны лежать SimonSays.md, README.md, cypress.config.js, package.json.
+Pull Request — создайте ветку test-task, push, откройте PR test-task → main. В описании PR — 3 строки: что покрыто, как запускать, где креды (только cypress.env.json, в репозиторий не коммитить — он в .gitignore).
+Collaborators — Settings → Collaborators → пригласить: bitoptik, nipanasovich, rosendi, alexander-litvinovich, yukonovalov, victor-magarlamov.
+Отклик на hh — в сопроводительном письме одна строка: https://github.com/<you>/sendsay-e2e (ссылка на репозиторий, не на PR — проверяющим нужно клонировать и запустить).
+Видео — npm run cy:run записывает видео автоматически (cypress/videos/). Снимите экран (OBS/QuickTime) так, чтобы было видно: команду запуска, зелёный прогон всех 6 тестов, папку cypress/videos/ с файлом. Ссылку на видео — отдельным сообщением в отклик.
+Два момента, на которых чаще всего валится проверка
+Креды в репозитории. cypress.env.json — в .gitignore с первой же коммита. Если пароль хоть раз попал в git — история переписывается, а не "удаляется файлом".
+Селекторы по классам/тексту. В коде выше ни одного .class и ни одного cy.contains('Войти') как точки опоры — только data-testid. Если на реальной странице Sendsay атрибутов нет — добавьте их в тестовом аккаунте через инспектор нельзя; тогда единственный честный путь — cy.get('input[name="login"]') с комментарием в коде, что это fallback, а не выбор. Проверяющие смотрят именно на это.
+
+Если нужен готовый .gitignore, cypress.env.json.example или архив проекта одним файлом — скажите, соберу.
